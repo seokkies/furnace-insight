@@ -1,0 +1,8 @@
+outputs/
+*.xlsx
+*.parquet
+02_Si_*.csv
+03_*.csv
+__pycache__/
+.pytest_cache/
+.venv/
