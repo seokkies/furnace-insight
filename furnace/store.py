@@ -1,4 +1,4 @@
-"""outputs 의 결과 표를 DuckDB 로 읽는 조회 함수. API가 이 함수로 숫자를 얻는다.
+"""outputs 의 결과 표를 DuckDB 로 읽는 조회 함수. API와 보고서가 이 함수로 숫자를 얻는다.
 
 events      이상 사건 목록
 sample      시료 하나의 모델별 추정, 구간, 판정
