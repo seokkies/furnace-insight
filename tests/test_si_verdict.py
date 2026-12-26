@@ -57,6 +57,13 @@ def test_model_gap_holds_both_models():
     assert (out["hold_rules"] == "모델 차이").all() and (out["verdict"] == "보류").all()
 
 
+def test_missing_estimate_holds_both_models():
+    """한쪽 추정이 비면 두 모델의 차이를 확인할 수 없다."""
+    out = run([(0.5, np.nan)])
+    assert (out["hold_rules"] == "모델 차이").all() and (out["verdict"] == "보류").all()
+    assert out["reason"].str.contains("빈 추정이 있어").all() and not out["reason"].str.contains("nan").any()
+
+
 def test_held_channel_holds_both_models_and_quotes_the_latest_cell():
     out = run([(0.5, 0.5)], (3, "Tp4", "판단 보류"), (1, "CO2", "판단 보류"))
     assert (out["hold_rules"] == "채널 판단 보류").all()
@@ -82,7 +89,7 @@ def test_review_channels_are_shown_and_heavier_verdict_wins():
 def test_window_edges(back, held, noted):
     out = run([(0.5, 0.5)], (back, "Tp4", "판단 보류"))
     assert (out["verdict"] == ("보류" if held else "표시")).all()
-    assert out["reason"].str.contains("앞선 168시간 안에").tolist() == [noted, False]
+    assert out["reason"].str.contains("다. 입력 4시간보다 앞선 168시간 안의 판단 보류 칸(", regex=False).tolist() == [noted, False]  # 판정 사유와 다른 문장이다
 
 
 def test_nothing_after_cutoff_changes_the_table():
@@ -126,7 +133,7 @@ def test_saved_table():
     assert list(out) == COLUMNS  # 실측 열이 없다
     assert len(out) == 2 * len(rules) and not out.duplicated(["sample_id", "model"]).any()
     assert not out.isna().any(axis=None)
-    assert out["reason"].str.endswith("다.").all() and (out["reason"].str.count(r"다\.") == 1).all()
+    assert out["reason"].str.endswith("다.").all() and out["reason"].str.count(r"다\.").between(1, 2).all()
     assert (out["process_cutoff"] <= out["sample_time"] - pd.Timedelta("1h")).all()
     assert ((out["verdict"] == "보류") == (out["hold_rules"] != "")).all()
     assert (out["hold_rules"].str.contains("채널 판단 보류") == (out["hold_channels"] != "")).all()

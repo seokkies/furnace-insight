@@ -4,7 +4,7 @@
 
     채널 판단 보류   입력 4시간에 센서 판정이 "판단 보류"인 칸이 있다
     추정 음수       추정이 0보다 작다
-    모델 차이       hgb 와 ridge27 의 차이가 2014년 90% 분위를 넘는다
+    모델 차이       hgb 와 ridge27 의 차이가 2014년 90% 분위를 넘거나, 빈 추정이 있어 차이를 낼 수 없다
 
 보류하지 않은 추정은 표시한다. 표시는 추정이 맞는다는 뜻이 아니라 위 규칙에 걸리지 않았다는 뜻이다.
 
@@ -73,12 +73,12 @@ def latest_hold(grid, cutoffs, rows):
 
 
 def explain(estimate, gap, limit, hits, review, earlier, quote):
-    """한 행의 사유 한 문장. review 는 {판정: 채널 이름}, quote 는 (시각, 채널, 센서 판정 사유)다."""
+    """한 행의 사유. 판정에 쓰지 않은 앞선 판단 보류 칸은 둘째 문장에 따로 적는다. review 는 {판정: 채널 이름}, quote 는 (시각, 채널, 센서 판정 사유)다."""
     look = ", ".join(f"{v}({k})" for k, v in review.items() if v)
-    head = f"앞선 168시간 안에 판단 보류 칸이 있고({earlier}), " if earlier else ""
+    note = f" 입력 4시간보다 앞선 168시간 안의 판단 보류 칸({earlier})은 판정에 쓰지 않았다." if earlier else ""
     if not any(hits):
         state = f"입력 4시간에 확인할 채널이 있으나({look})" if look else "입력 4시간의 채널이 모두 사용 판정이고"
-        return head + f"{state} 추정이 음수가 아니며 두 모델의 차이 {gap:.5f}%p가 기준 {limit:.5f}%p 이내라 추정을 표시한다."
+        return f"{state} 추정이 음수가 아니며 두 모델의 차이 {gap:.5f}%p가 기준 {limit:.5f}%p 이내라 추정을 표시한다.{note}"
     why = []
     if hits[0]:
         time, channel, text = quote
@@ -86,9 +86,9 @@ def explain(estimate, gap, limit, hits, review, earlier, quote):
     if hits[1]:
         why.append(f"음수 추정({estimate:.4f}%)")
     if hits[2]:
-        why.append(f"모델 차이({gap:.5f}%p, 기준 {limit:.5f}%p)")
+        why.append("모델 차이(빈 추정이 있어 계산하지 못함)" if np.isnan(gap) else f"모델 차이({gap:.5f}%p, 기준 {limit:.5f}%p)")
     tail = f"보류하며, 함께 확인할 채널은 {look}이다." if look else "보류한다."
-    return head + ", ".join(why) + " 때문에 추정을 " + tail
+    return ", ".join(why) + " 때문에 추정을 " + tail + note
 
 
 def judge(rules, sensor, widths, limits):

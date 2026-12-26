@@ -58,7 +58,7 @@ def past_median_mad(x, window):
             past = np.where((gap.mean(axis=1) > 0.5)[:, None], 0.0, past)
             m = np.nanmedian(past, axis=1)
             d = np.nanmedian(np.abs(past - m[:, None]), axis=1)
-            m[gap.mean(axis=1) > 0.5] = np.nan
+            m[gap.mean(axis=1) > 0.5] = d[gap.mean(axis=1) > 0.5] = np.nan
         else:
             m = np.median(past, axis=1)
             d = np.median(np.abs(past - m[:, None]), axis=1)

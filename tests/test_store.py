@@ -6,6 +6,7 @@ import pandas as pd
 import pytest
 
 from furnace import data, store
+from furnace.events import group_events
 
 CASE = "S201603010010"
 UNSEARCHED = "S201401010110"
@@ -15,7 +16,7 @@ T = pd.Timestamp
 real = pytest.mark.skipif(
     not all(
         (data.OUTPUTS / f"{name}.parquet").exists()
-        for name in ("0_si", "1_events", "2_restored", "2_sensor_verdict", "3_si_verdict", "4_neighbors", "4_neighbors_queries")
+        for name in ("0_si", "1_events", "1_flags", "2_restored", "2_sensor_verdict", "3_si_verdict", "4_neighbors", "4_neighbors_queries")
     ),
     reason="outputs 의 결과 표가 없다",
 )
@@ -30,6 +31,9 @@ def write_tables(folder):
 
     def event(event_id, flag, kind, start, end, channels):
         return {"event_id": event_id, "flag": flag, "kind": kind, "start": T(start), "end": T(end), "channels": channels}
+
+    def flag(name, channel, start, end):
+        return [{"time": t, "channel": channel, "flag": name} for t in pd.date_range(start, end, freq="h")]
 
     def case(sample_id, window, exclude_extreme, rank, si):
         return {"sample_id": sample_id, "window": window, "exclude_extreme": exclude_extreme, "rank": rank,
@@ -56,6 +60,10 @@ def write_tables(folder):
             event("out_of_range_0001", "out_of_range", "동시", "2016-02-29 10:00", "2016-03-01 02:00", "Tp4,Tp10"),
             event("any_0001", "any", "동시", "2016-02-29 10:00", "2016-03-01 02:00", "Tp4,Tp10"),
             event("jump_0001", "jump", "단독", "2015-01-01 00:00", "2015-01-01 00:00", "Tp1"),
+        ],
+        "1_flags": [
+            *flag("over_1500", "Tp4", "2016-02-29 10:00", "2016-02-29 23:00"), *flag("out_of_range", "Tp4", "2016-02-29 10:00", "2016-03-01 02:00"),
+            *flag("out_of_range", "Tp10", "2016-03-01 00:00", "2016-03-01 02:00"), *flag("jump", "Tp1", "2015-01-01", "2015-01-01"),
         ],
         "2_sensor_verdict": cells,
         "3_si_verdict": [
@@ -164,6 +172,22 @@ def test_neighbors(tables):
         store.neighbors(CASE, window=7)
 
 
+def test_events_until_groups_only_what_was_known(tables):
+    """Tt1 과 Tt2 는 22시까지는 한 시각만 겹쳐 따로이고, 29시까지 이어진 뒤에야 한 사건이 된다."""
+    marks = [(0, "Tt1"), (1, "Tt1"), (2, "Tt1"), (5, "Tt1"), *((h, "Tt2") for h in range(20, 30)), *((h, "Tt1") for h in range(22, 30))]
+    start = T("2015-03-01")
+    flags = pd.DataFrame([{"time": start + pd.Timedelta(hours=h), "channel": c, "flag": "jump"} for h, c in marks])
+    flags.to_parquet(tables / "1_flags.parquet", index=False)
+    found = store.events_until(start + pd.Timedelta("2h"), start + pd.Timedelta("22h"))
+    assert [(e["start"].hour, e["end"].hour, e["channels"], e["kind"]) for e in found] == [
+        (22, 22, ["Tt1"], "단독"), (20, 22, ["Tt2"], "단독"), (5, 5, ["Tt1"], "단독"), (0, 2, ["Tt1"], "단독")]
+    assert "event_id" not in found[0]
+    later, = store.events_until(start + pd.Timedelta("7h"), start + pd.Timedelta("29h"))
+    assert (later["channels"], later["kind"]) == (["Tt1", "Tt2"], "동시")
+    assert store.events_until(start + pd.Timedelta("7h"), start + pd.Timedelta("19h")) == []
+    assert store.events_until(T("2014-01-01"), T("2014-01-02")) == []
+
+
 def test_evidence(tables):
     e = store.evidence("2016-02-29T20:00", "2016-02-29T21:00", ["Tp4", "Fb"])
     assert [(r["time"].hour, r["channel"]) for r in e["rows"]] == [(20, "Tp4"), (20, "Fb"), (21, "Tp4"), (21, "Fb")]
@@ -172,13 +196,16 @@ def test_evidence(tables):
     assert fine["restored"] is None and fine["flags"] == []
     assert empty["observed"] is None and empty["tolerance"] is None
     assert store.evidence("2016-02-29", "2016-03-01")["returned"] == 12
-    assert store.evidence("2020-01-01", "2020-01-08")["rows"] == []  # 168시간까지
-    for bad in [("2020-01-01", "2020-01-08T01:00"), ("2020-01-02", "2020-01-01"), ("2020-01-01", None)]:
-        with pytest.raises(store.BadQuery):
-            store.evidence(*bad)
     for channels in ([], ["Tp4", "Si"]):
         with pytest.raises(store.BadQuery):
             store.evidence("2016-02-29", "2016-03-01", channels)
+    hours = pd.date_range("2020-01-01", "2020-01-08 01:00", freq="h")
+    cell = pd.read_parquet(tables / "2_sensor_verdict.parquet").iloc[[0]]
+    pd.concat([cell.assign(time=t) for t in hours]).to_parquet(tables / "2_sensor_verdict.parquet", index=False)
+    assert store.evidence("2020-01-01", "2020-01-08")["returned"] == 169  # 간격 168시간까지 받고 양 끝을 모두 준다
+    for bad in [("2020-01-01", "2020-01-08T01:00"), ("2020-01-02", "2020-01-01"), ("2020-01-01", None)]:
+        with pytest.raises(store.BadQuery):
+            store.evidence(*bad)
 
 
 def test_missing_table_is_named(tables):
@@ -186,6 +213,18 @@ def test_missing_table_is_named(tables):
     store.sample(CASE)
     with pytest.raises(FileNotFoundError, match="0_si.parquet"):
         store.sample(CASE, reveal=True)
+
+
+@real
+def test_real_events_until_matches_grouping_everything_known():
+    """창에 닿는 덩어리만 묶은 결과가 기준 시각까지의 표시를 통째로 묶은 것과 같다."""
+    flags = pd.read_parquet(data.OUTPUTS / "1_flags.parquet")
+    for end in (T("2014-03-05 12:00"), T("2014-08-26 06:00")):
+        start = end - pd.Timedelta("23h")
+        known = group_events(flags[flags["time"] <= end])
+        known = known[(known["flag"] != "any") & (known["end"] >= start)]
+        expected = sorted((e.flag, e.kind, e.start, e.end, e.channels) for e in known.itertuples())
+        assert sorted((e["flag"], e["kind"], e["start"], e["end"], ",".join(e["channels"])) for e in store.events_until(start, end)) == expected
 
 
 @real

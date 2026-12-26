@@ -88,7 +88,7 @@ export FURNACE_DATA=/path/to/data      # PowerShell: $env:FURNACE_DATA = "D:\dat
 | 9 | `neighbors` | 유사 조업 사례 | `4_neighbors.parquet` |
 | 10 | `report` | 시료 하나의 검토 보고서와 근거 자료 | `5_report_<시료>.pdf`, `5_evidence_<시료>.csv` |
 
-보고서는 시료 키를 붙여 `python -m furnace.report S201603010010`처럼 만든다. 실측 Si와 오차까지 실으려면 `--reveal`을, 의견 칸을 채우려면 `--opinion 의견.txt`를 붙인다. PDF에는 맑은 고딕, 나눔고딕, Noto Sans KR 같은 한글 글꼴이 하나 필요하다. 테스트는 `python -m pytest`로 돌린다. 위 단계의 결과가 없으면 그 결과를 보는 테스트를 건너뛰지만, `FURNACE_DATA`가 없으면 원본을 읽는 테스트는 실패하거나 건너뛴다.
+보고서는 시료 키를 붙여 `python -m furnace.report S201603010010`처럼 만든다. 실측 Si와 오차까지 실으려면 `--reveal`을, 의견 칸을 채우려면 `--opinion 의견.txt`를 붙인다. 실측을 실은 PDF는 `5_report_<시료>_reveal.pdf`로 따로 나온다. PDF에는 맑은 고딕, 나눔고딕, Noto Sans KR 같은 한글 글꼴이 하나 필요하다. 테스트는 `python -m pytest`로 돌린다. 위 단계의 결과가 없으면 그 결과를 보는 테스트를 건너뛰지만, `FURNACE_DATA`가 없으면 원본을 읽는 테스트는 실패하거나 건너뛴다.
 
 ## 조회 API
 

@@ -3,17 +3,19 @@
 숫자는 모두 store 의 조회 함수에서 얻고, 공정 기준 시각보다 뒤의 센서 기록은 읽지 않는다.
 compose 가 실을 글과 숫자를 정하고 draw 는 그대로 그리기만 한다. 자릿수는 compose 에서만 줄인다.
 
-사건 표의 끝 시각은 사건이 끝난 뒤에야 정해진다. 기준 시각에 끝나지 않은 사건은 끝 시각과
-단독·동시 구분을 적지 않고, 채널도 기준 시각까지 표시가 붙은 것만 적는다.
+사건은 기준 시각까지의 표시만으로 다시 묶는다. 기준 시각에 끝나지 않은 사건은 끝 시각과
+단독·동시 구분을 적지 않는다. 근거 CSV 의 event_id 는 전체 기록으로 묶은 1_events 의 이름이라 이 묶음과 다를 수 있다.
 
 실측 Si 와 오차는 --reveal 을 줄 때만 PDF 에 싣는다. 담당자 의견은 사람이 쓴 UTF-8 텍스트 파일을 읽어
 의견 칸에만 싣는다. 같은 시료를 같은 조건으로 다시 내보내면 두 파일의 바이트가 같다.
+--reveal 판은 이름이 달라 숨긴 판을 덮어쓰지 않는다. 근거 CSV 에는 실측이 없어 두 판이 같은 파일을 쓴다.
 
     python -m furnace.report S201603010010
     python -m furnace.report S201603010010 --reveal --opinion 의견.txt
 
-outputs/5_report_<시료>.pdf     검토 보고서
-outputs/5_evidence_<시료>.csv   구간의 시각×채널 근거 전부. 값을 반올림하지 않는다
+outputs/5_report_<시료>.pdf          검토 보고서
+outputs/5_report_<시료>_reveal.pdf   실측을 실은 검토 보고서
+outputs/5_evidence_<시료>.csv        구간의 시각×채널 근거 전부. 값을 반올림하지 않는다
 """
 import argparse
 import csv
@@ -75,11 +77,11 @@ def hour(t):
     return f"{t:%Y-%m-%d %H:%M}"
 
 
-def _cut(rows, what):
+def _cut(rows, what, note):
     """표에 실을 앞쪽 행과, 줄였을 때 덧붙일 문장."""
     if len(rows) <= MAX_ROWS:
         return rows, []
-    return rows[:MAX_ROWS], [("text", f"{what} {len(rows)}행 중 {MAX_ROWS}행만 실었다. 시각별 근거는 근거 CSV 에 모두 있다.")]
+    return rows[:MAX_ROWS], [("text", f"{what} {len(rows)}행 중 {MAX_ROWS}행만 실었다. {note}")]
 
 
 def _si_blocks(found):
@@ -125,28 +127,26 @@ def _sensor_blocks(cells):
             restored += f" (±{cell_text(last['tolerance'], '')})"
         when = hour(last["time"]) if len(g) == 1 else f"{hour(g[0]['time'])} ~ {hour(last['time'])}"
         rows.append([channel, verdict, f"{when}, {len(g)}칸", cell_text(last["observed"], "기록 없음"), restored, reason])
-    rows, cut = _cut(rows, "묶음")
+    rows, cut = _cut(rows, "묶음", "시각별 근거는 근거 CSV 에 모두 있다.")
     columns = ["채널", "판정", "시각과 칸 수", "기록값", "복원값(허용 폭)", "사유"]
     return [*blocks, ("table", columns, [0.07, 0.11, 0.2, 0.1, 0.14, 0.38], rows), *cut]
 
 
-def _event_blocks(found, cells, cutoff):
+def _event_blocks(events, cutoff):
     blocks = [("heading", "4. 같은 구간과 겹치는 사건")]
-    if not found["total"]:
+    if not events:
         return [*blocks, ("text", "이 구간과 겹치는 사건은 0건이다.")]
     rows = []
-    for e in found["events"]:
+    for e in events:
         going = e["end"] >= cutoff
-        seen = {r["channel"] for r in cells if r["time"] >= e["start"] and e["flag"] in r["flags"]}
-        channels = [c for c in e["channels"] if c in seen or not going]
-        rows.append([e["event_id"], FLAGS.get(e["flag"], e["flag"]), hour(e["start"]),
-                     "기준 시각까지 이어짐" if going else hour(e["end"]), "미정" if going else e["kind"], ", ".join(channels) or "-"])
-    rows, cut = _cut(rows, "사건")
+        rows.append([FLAGS[e["flag"]], hour(e["start"]), "기준 시각까지 이어짐" if going else hour(e["end"]),
+                     "미정" if going else e["kind"], ", ".join(e["channels"])])
+    rows, cut = _cut(rows, "사건", "늦게까지 이어진 사건부터 실었다.")
     return [
         *blocks,
-        ("text", f"겹치는 사건은 {found['total']}건이다. 사유별로 따로 묶어 한 시각이 여러 사건에 들 수 있다. "
-                 "기준 시각까지 이어진 사건은 끝과 단독·동시 구분을 정하지 않으며, 채널은 이 구간에서 표시가 붙은 것만 적는다."),
-        ("table", ["사건", "사유", "시작", "끝", "구분", "채널"], [0.18, 0.24, 0.17, 0.17, 0.07, 0.17], rows),
+        ("text", f"겹치는 사건은 {len(events)}건이다. 사유별로 따로 묶어 한 시각이 여러 사건에 들 수 있다. 기준 시각까지의 표시만으로 "
+                 "묶었다. 근거 CSV의 event_id는 전체 기록으로 묶은 사건의 이름이라 이 표와 나뉨이 다를 수 있다. 기준 시각까지 이어진 사건은 끝과 단독·동시 구분을 정하지 않는다."),
+        ("table", ["사유", "시작", "끝", "구분", "채널"], [0.24, 0.17, 0.17, 0.07, 0.35], rows),
         *cut,
     ]
 
@@ -191,7 +191,6 @@ def compose(sample_id, window=24, reveal=False, opinion=""):
     similar = store.neighbors(sample_id, window)
     start, cutoff = similar["query_start"], similar["query_end"]
     cells = store.evidence(start, cutoff)["rows"]
-    events = store.events(start, cutoff, limit=store.MAX_EVENTS)
     shown = "실측 Si 와 오차를 실었다" if found["si_revealed"] else "실측 Si 와 오차는 싣지 않았다"
     blocks = [
         ("title", f"검토 보고서 {sample_id}"),
@@ -199,10 +198,10 @@ def compose(sample_id, window=24, reveal=False, opinion=""):
         ("table", ["시료", "시료 시각", "공정 기준 시각", "살핀 구간", "실측"], [0.18, 0.17, 0.17, 0.26, 0.22],
          [[sample_id, hour(found["sample_time"]), hour(cutoff), f"{hour(start)} ~ {hour(cutoff)}, {window}시간", shown]]),
         ("text", "센서 기록은 공정 기준 시각까지만 썼다. 센서 숫자는 근거 CSV 의 같은 시각·채널 행에서, "
-                 "Si 추정과 유사 사례는 시료 이름으로, 사건은 사건 이름으로 결과 표에서 되짚는다. 여기서는 자릿수를 줄였다."),
+                 "Si 추정과 유사 사례는 시료 이름으로, 사건은 사유·채널·시각으로 이상 표시 표에서 되짚는다. 여기서는 자릿수를 줄였다."),
         *_si_blocks(found),
         *_sensor_blocks(cells),
-        *_event_blocks(events, cells, cutoff),
+        *_event_blocks(store.events_until(start, cutoff), cutoff),
         *_neighbor_blocks(similar),
         *_figure_blocks(cells),
         ("heading", "7. 담당자 의견"),
@@ -401,7 +400,7 @@ def read_opinion(path):
 def export(sample_id, window=24, reveal=False, opinion_path=None):
     """PDF 와 CSV 를 outputs 에 쓰고 두 경로를 돌려준다."""
     report = compose(sample_id, window, reveal, read_opinion(opinion_path) if opinion_path else "")
-    paths = data.OUTPUTS / f"5_report_{sample_id}.pdf", data.OUTPUTS / f"5_evidence_{sample_id}.csv"
+    paths = data.OUTPUTS / f"5_report_{sample_id}{'_reveal' if reveal else ''}.pdf", data.OUTPUTS / f"5_evidence_{sample_id}.csv"
     if opinion_path and Path(opinion_path).resolve() in [p.resolve() for p in paths]:
         raise ReportError("의견 파일이 내보낼 파일과 같다. 덮어쓰지 않도록 다른 이름을 써야 한다")
     contents = render_pdf(report), evidence_csv(report["evidence"])  # 둘 다 만든 뒤에 써서 한쪽만 바뀌지 않게 한다

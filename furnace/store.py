@@ -1,6 +1,7 @@
 """outputs 의 결과 표를 DuckDB 로 읽는 조회 함수. API와 보고서가 이 함수로 숫자를 얻는다.
 
 events      이상 사건 목록
+events_until  어느 시각까지의 표시만으로 다시 묶은 사건
 sample      시료 하나의 모델별 추정, 구간, 판정
 comparison  sample 에 모델 간 차이를 더한 것. 실측을 공개하면 오차도 붙는다
 neighbors   시료와 비슷했던 과거 사례
@@ -17,7 +18,7 @@ import duckdb
 import pandas as pd
 
 from furnace import data
-from furnace.events import ANY
+from furnace.events import ANY, group_events
 from furnace.neighbors import WINDOWS
 from furnace.sensor_verdict import FLAGS
 
@@ -133,6 +134,22 @@ def events(start=None, end=None, channel=None, flag=None, kind=None, limit=100):
     else:
         counting = f"사유 {flag} 하나로 묶은 사건"
     return {"flag": flag, "counting": counting, "total": total, "returned": len(rows), "events": rows}
+
+
+def events_until(start, end):
+    """[start, end] 와 겹치는 사유별 사건을 end 까지의 표시만으로 다시 묶어 늦게까지 이어진 것부터 돌려준다.
+
+    1_events 는 end 뒤의 표시까지 넣어 묶은 표라 사건이 달리 나뉠 수 있다. 그래서 event_id 는 붙이지 않는다.
+    """
+    flags = pd.DataFrame(_rows("SELECT time, channel, flag FROM {t} WHERE time <= ? ORDER BY time", "1_flags", end), columns=["time", "channel", "flag"])
+    flags["time"] = pd.to_datetime(flags["time"])
+    stretch = flags["time"].diff().gt(data.HOUR).cumsum()  # 사건은 표시가 전혀 없는 시각을 건너지 않으므로 창에 닿는 덩어리만 묶는다
+    flags = flags[flags.groupby(stretch)["time"].transform("max") >= start]
+    if flags.empty:
+        return []
+    found = group_events(flags)
+    found = found[(found["flag"] != ANY) & (found["end"] >= start)].sort_values(["end", "start"], ascending=False, kind="stable")
+    return [{k: _clean(k, v) for k, v in r.items()} for r in found[["flag", "kind", "start", "end", "channels"]].to_dict("records")]
 
 
 def sample(sample_id, reveal=False):

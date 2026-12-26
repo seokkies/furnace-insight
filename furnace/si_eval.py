@@ -272,7 +272,7 @@ def thresholds(rule_2014, cap):
 
 
 def holds(r, model, t):
-    negative, gap = r[model] < 0, r["model_gap"] > t["model_gap"]
+    negative, gap = r[model] < 0, ~(r["model_gap"] <= t["model_gap"])  # 추정이 비면 차이도 비어 기준 안인지 알 수 없다
     flags = [negative, gap, r["n_out_of_range"] >= t["n_out_of_range"], r["n_hot"] > 0, negative | gap]
     return dict(zip(RULES, flags))
 

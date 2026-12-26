@@ -38,6 +38,14 @@ def test_abnormal_cells_match_row_rules(process):
     assert (R.normal_rows(process) == ~rows).all()
 
 
+def test_exactly_1500_is_not_abnormal(part):
+    p = part.iloc[:3].copy()
+    p.iloc[0, p.columns.get_loc("Tp4")] = 1500.0
+    p.iloc[1, p.columns.get_loc("Tp4")] = 1500.1
+    assert R.abnormal_cells(p)["Tp4"].tolist() == [False, True, False]
+    assert R.normal_rows(p).tolist() == [True, False, True]
+
+
 def test_fit_uses_only_given_year(process, model):
     changed = process.copy()
     changed.loc["2014":] = -999.0

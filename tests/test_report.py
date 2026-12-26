@@ -62,7 +62,7 @@ def mismatches(r, sample_id, reveal=False, window=24):
     found, similar = store.comparison(sample_id, reveal), store.neighbors(sample_id, window)
     cutoff = found["process_cutoff"]
     cells = store.evidence(cutoff - timedelta(hours=window - 1), cutoff)["rows"]
-    events = {e["event_id"]: e for e in store.events(cutoff - timedelta(hours=window - 1), cutoff, limit=1000)["events"]}
+    events = store.events_until(cutoff - timedelta(hours=window - 1), cutoff)
     said = "\n".join(t for t, in blocks(r, "text"))
 
     for row, m in zip(table(r, "모델"), found["models"], strict=True):
@@ -99,11 +99,11 @@ def mismatches(r, sample_id, reveal=False, window=24):
         checks.append(("칸 수", "", 0, f"구간의 {len(cells)}칸(시각×채널)이 모두" in said and not table(r, "채널")))
 
     checks.append(("사건 수", "", len(events), f"겹치는 사건은 {len(events)}건" in said))
-    for event_id, _, start, end, kind, _ in table(r, "사건"):
-        e = events[event_id]
+    for row, e in zip(table(r, "사유"), events):
         ended = e["end"] < cutoff
-        expected = [f"{e['start']:%Y-%m-%d %H:%M}", f"{e['end']:%Y-%m-%d %H:%M}" if ended else "기준 시각까지 이어짐", e["kind"] if ended else "미정"]
-        checks.append(("사건", [start, end, kind], expected, [start, end, kind] == expected))
+        expected = [report.FLAGS[e["flag"]], f"{e['start']:%Y-%m-%d %H:%M}", f"{e['end']:%Y-%m-%d %H:%M}" if ended else "기준 시각까지 이어짐",
+                    e["kind"] if ended else "미정", ", ".join(e["channels"])]
+        checks.append(("사건", row, expected, row == expected))
 
     for row, c in zip(table(r, "순위"), similar["cases"], strict=True):
         expected = [str(c["rank"]), c["cand_sample_id"], f"{c['cand_sample_time']:%Y-%m-%d %H:%M}", f"{c['cand_start']:%Y-%m-%d %H:%M} ~ {c['cand_end']:%Y-%m-%d %H:%M}"]
@@ -162,6 +162,7 @@ def test_actual_stays_out_unless_revealed(tables):
     edit(tables, "4_neighbors_queries", lambda d: d.assign(si=0.1234))
     assert [p.read_bytes() for p in report.export(CASE)] == before
     assert report.export(CASE, reveal=True)[0].read_bytes() != open_before
+    assert [p.read_bytes() for p in (tables / f"5_report_{CASE}.pdf", tables / f"5_evidence_{CASE}.csv")] == before  # 실측을 실은 판이 덮지 않는다
 
 
 def test_nothing_after_cutoff(tables):
@@ -169,12 +170,17 @@ def test_nothing_after_cutoff(tables):
     assert max(c["time"] for c in r["evidence"]) == CUTOFF
     assert "나중 기록" not in texts(r) and str(LATER) not in texts(r)
     assert max(c["time"] for _, cells in blocks(r, "figure") for c in cells) == CUTOFF
-    # 끝나지 않은 사건은 끝 시각, 구분, 나중에 더해진 채널을 적지 않는다. 기준 시각에 끝난 사건도 그때는 끝난 줄 모른다
-    rows = {row[0]: row[3:] for row in table(r, "사건")}
-    assert rows == {"out_of_range_0001": ["기준 시각까지 이어짐", "미정", "Tp4"], "over_1500_0001": ["기준 시각까지 이어짐", "미정", "Tp4"]}
-    edit(tables, "1_events", lambda d: d.assign(end=d["end"].where(d["event_id"] != "over_1500_0001", T("2016-02-29 22:00"))))
-    rows = {row[0]: row[3:] for row in table(report.compose(CASE), "사건")}
-    assert rows["over_1500_0001"] == ["2016-02-29 22:00", "단독", "Tp4"]
+    # 끝나지 않은 사건은 끝 시각과 구분을 적지 않는다. 기준 시각에 끝난 사건도 그때는 끝난 줄 모른다
+    rows = {row[0]: row[2:] for row in table(r, "사유")}
+    going = ["기준 시각까지 이어짐", "미정", "Tp4"]
+    assert rows == {report.FLAGS["out_of_range"]: going, report.FLAGS["over_1500"]: going}
+    edit(tables, "1_flags", lambda d: d[(d["flag"] != "over_1500") | (d["time"] < T(CUTOFF))])
+    rows = {row[0]: row[2:] for row in table(report.compose(CASE), "사유")}
+    assert rows[report.FLAGS["over_1500"]] == ["2016-02-29 22:00", "단독", "Tp4"]
+    # 기준 시각 뒤의 표시를 모두 지워도 보고서가 같다
+    before = texts(report.compose(CASE))
+    edit(tables, "1_flags", lambda d: d[d["time"] <= T(CUTOFF)])
+    assert texts(report.compose(CASE)) == before
 
 
 def test_evidence_csv_keeps_full_values(tables):
@@ -244,13 +250,14 @@ def test_long_and_many_rows_fit(tables):
     cells = [{"time": t, "channel": c, "observed": 29849.15, "restored": 17828.07, "tolerance": 4000.5, "verdict": "대조 필요",
               "reason": f"{reason}{i}", "flags": "jump", "event_id": None} for i, t in enumerate(hours) for c in data.CHANNELS]
     edit(tables, "2_sensor_verdict", lambda d: pd.DataFrame(cells))
-    many = [{"event_id": f"out_of_range_{i:04}", "flag": "out_of_range", "kind": "동시", "start": hours[i], "end": hours[i],
-             "channels": ",".join(data.CHANNELS)} for i in range(22)]
-    edit(tables, "1_events", lambda d: pd.DataFrame(many))
+    # 사유마다 한 시각씩 건너 표시해 사건이 22건이 되게 한다
+    many = [{"time": hours[i], "channel": c, "flag": flag} for flag, first in (("jump", 0), ("local", 1)) for i in range(first, 22, 2) for c in data.CHANNELS]
+    edit(tables, "1_flags", lambda d: pd.DataFrame(many))
     edit(tables, "3_si_verdict", lambda d: d.assign(reason=reason * 2))
     r = report.compose(CASE, opinion="붙여쓴긴의견" * 400)
-    assert len(table(r, "채널")) == len(table(r, "사건")) == report.MAX_ROWS
+    assert len(table(r, "채널")) == len(table(r, "사유")) == report.MAX_ROWS
     assert "묶음 648행 중 10행만" in texts(r) and "사건 22행 중 10행만" in texts(r)
+    assert [row[1] for row in table(r, "사유")] == [f"{t:%Y-%m-%d %H:%M}" for t in hours[21:11:-1]]  # 늦은 사건부터 남긴다
     assert mismatches(r, CASE)[1] == []
     pages = drawn(r)
     assert len(pages) <= 4 and "줄 중 20줄만 실었다" in str(pages)

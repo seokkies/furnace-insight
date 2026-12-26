@@ -55,6 +55,15 @@ def test_each_rule():
     assert v[T[8], "Tt1"] == sv.USE and v[T[0], "Fb"] == sv.USE
 
 
+def test_tolerance_edge():
+    """함께 벗어난 세 채널 중 복원 추정과의 차이가 허용 폭을 넘은 칸만 대조 필요다. 폭과 같으면 넘은 것이 아니다."""
+    r = base()
+    put(r, 5, "Tt1", observed=105.0)
+    put(r, 5, "Tt2", observed=105.001)
+    v = run(r, flags((5, "Tt1", "jump"), (5, "Tt2", "jump"), (5, "Tt3", "jump")))["verdict"][T[5]]
+    assert (v["Tt1"], v["Tt2"], v["Tt3"]) == (sv.CAUTION, sv.CHECK, sv.CAUTION)
+
+
 def test_all_wall_channels_over_1500_are_held():
     r, hot = base(), [(1, c, "over_1500") for c in sv.TOP + sv.WALL]
     for h, c, _ in hot:

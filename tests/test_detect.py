@@ -37,9 +37,30 @@ def test_past_median_excludes_the_present():
 
 def test_past_median_with_gaps():
     x = np.array([[1.0, np.nan, 3, 5, 9, np.nan, np.nan, np.nan, 0]])
-    med, _ = detect.past_median_mad(x, 4)
-    assert med[0, 4] == 3  # 1, 3, 5
-    assert np.isnan(med[0, 8])  # 네 칸 중 셋이 비었다
+    med, mad = detect.past_median_mad(x, 4)
+    assert med[0, 4] == 3 and mad[0, 4] == 2  # 1, 3, 5
+    assert np.isnan(med[0, 8]) and np.isnan(mad[0, 8])  # 네 칸 중 셋이 비었다
+
+
+def test_choose_window_rule(monkeypatch):
+    """2014년까지만 쓰고, 결측과 원본 표시가 있던 창을 뺀 종류별 탐지율의 평균으로 고른다."""
+    kinds = ["튐", "고정", "고정", "고정", "결측", "튐"]
+    detected = {24: [0, 0, 1, 1, 1, 1], 72: [1, 0, 0, 1, 0, 0], 168: [0, 1, 1, 1, 0, 0]}  # 평균 0.33, 0.67, 0.5
+    seen = []
+
+    def inject(process, rules, window, period, seed, mask):
+        seen.append((process.index.max(), *period))
+        table = pd.DataFrame({"kind": kinds, "detected": np.array(detected[window], bool), "seed": seed, "start": range(6)})
+        return table.assign(strength=1.0, duration_h=1, channel="Fb", sign=1, original_flagged=[False] * 5 + [window == 168])
+
+    monkeypatch.setattr(detect, "fit_rules", lambda process, window: seen.append((process.index.max(),)))
+    monkeypatch.setattr(detect, "flag_table", lambda process, rules, window: pd.DataFrame(columns=["time", "channel", "flag"]))
+    monkeypatch.setattr(detect, "inject", inject)
+    best, rates = detect.choose_window(toy(24 * 1000))
+    assert best == 72
+    assert [round(rates[w]["mean"], 2) for w in ("24", "72", "168")] == [0.33, 0.67, 0.5]
+    last = pd.Timestamp("2014-12-31 23:00")
+    assert {s[0] for s in seen} == {last} and {s[1:] for s in seen if len(s) > 1} == {(pd.Timestamp("2014-01-01"), last)}
 
 
 def test_run_length():
