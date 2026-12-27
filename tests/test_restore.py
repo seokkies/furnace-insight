@@ -33,7 +33,7 @@ def none_blocked(p):
 
 
 def test_abnormal_cells_match_row_rules(process):
-    rows = process_checks(process).any(axis=1) | (process[R.TEMPS] > 1500).any(axis=1)
+    rows = process_checks(process).any(axis=1) | (process[R.TEMPS] > 1500).any(axis=1) | (process["Th"] < 0)
     assert (R.abnormal_cells(process).any(axis=1) == rows).all()
     assert (R.normal_rows(process) == ~rows).all()
 
@@ -44,6 +44,15 @@ def test_exactly_1500_is_not_abnormal(part):
     p.iloc[1, p.columns.get_loc("Tp4")] = 1500.1
     assert R.abnormal_cells(p)["Tp4"].tolist() == [False, True, False]
     assert R.normal_rows(p).tolist() == [True, False, True]
+
+
+def test_negative_hot_blast_temperature_is_abnormal(process, part):
+    p = part.iloc[:3].copy()
+    p["Th"] = [0.0, -6.93, 1046.0]
+    assert R.abnormal_cells(p)["Th"].tolist() == [False, True, False]
+    assert R.abnormal_cells(p).to_numpy().sum() == 1
+    assert R.normal_rows(p).tolist() == [True, False, True]
+    assert R.abnormal_cells(process)["Th"].sum() == 87
 
 
 def test_fit_uses_only_given_year(process, model):
