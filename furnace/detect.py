@@ -14,6 +14,7 @@ from furnace import data, events, metrics
 LIMIT = 0.01  # 2014년 표시 비율(채널 x 시간)의 상한
 BUDGET = 0.002  # 채널마다 stuck, jump, out_of_range, local 각각에 주는 몫. 나머지는 고정 규칙이 쓴다
 HOT = 1500.0  # 검토용 임시 경계
+COLD = -30.0  # 노정·노벽 온도의 검토용 임시 하한(°C). 송풍이 멈춰 식어도 기온 아래로는 내려가지 않는다
 BELOW_ZERO = ["CO2", "H2", "Th"]  # 음수면 표시. 차압(dP, dPu, dPl)의 작은 음수는 영점 차이일 수 있어 뺀다
 LOCAL_WINDOWS = [24, 72, 168]  # 국소 이탈의 과거 창 후보(시간)
 
@@ -22,7 +23,7 @@ REASONS = {
     "duplicate_time": "같은 시각이 두 번 이상 기록됨",
     "stuck": "같은 값이 기준 시간 이상 이어짐",
     "jump": "직전 1시간 변화가 기준보다 큼",
-    "physical": "물리 범위 위반(송풍량 0 이하, CO2·H2·열풍 온도 음수)",
+    "physical": "물리 범위 위반(송풍량 0 이하, CO2·H2·열풍 온도 음수, 노정·노벽 온도 -30도 미만)",
     "over_1500": "온도 1,500도 초과",
     "out_of_range": "2013년 최소~최대(2014년 보정 여유 포함) 밖",
     "local": "직전 창의 중앙값에서 중앙절대편차 배수 이상 벗어남",
@@ -136,7 +137,7 @@ def check(x, rules, window, start=0):
         "missing": (np.isnan(x), x, nothing, nothing),
         "stuck": (run >= col("stuck_hours"), run, nothing, wide("stuck_hours") - 1),
         "jump": (_jump(x) > col("jump"), x, before - col("jump"), before + col("jump")),
-        "physical": ((fb & (x <= 0)) | (below & (x < 0)), x, np.zeros_like(x), nothing),
+        "physical": ((fb & (x <= 0)) | (below & (x < 0)) | (temperature & (x < COLD)), x, np.where(temperature, COLD, np.zeros_like(x)), nothing),
         "over_1500": (temperature & (x > HOT), x, nothing, np.full_like(x, HOT)),
         "out_of_range": (_excess(x, col("train_low"), col("train_high")) > col("margin"), x, wide("low"), wide("high")),
         "local": (_deviation(x, med, mad, col("mad_floor")) > col("local_k"), x, med - half, med + half),

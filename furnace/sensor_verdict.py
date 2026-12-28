@@ -293,7 +293,7 @@ def summarize(out, rule, e, table, rules, basis, regime):
             "min_together": {"value": rules["min_together"], "criterion": f"2013년과 2014년 모두 우연 겹침 비율이 {CHANCE} 이하인 가장 작은 채널 수",
                              "basis": basis["overlap"], "note": "송풍 정지 시각 제외. 채널마다 시간축을 따로 500번 돌려 섞은 평균과 비교. dP 는 Ph, Pt, dPu, dPl 과 함께 벗어나면 세지 않음"},
             "stop": {"pressure_max": rules["stop_pressure"], "criterion": f"Fb = 0 이고 Ph 가 2013년 중앙값의 {STOP_SHARE}배 이하(가정값)"},
-            "unusable": "값 없음, 중복 시각, CO2·H2·Th 음수, 정지가 아닌 송풍량 0 이하, 온도 1,500도 초과(임시 경계)",
+            "unusable": "값 없음, 중복 시각, CO2·H2·Th 음수, 노정·노벽 온도 -30도 미만, 정지가 아닌 송풍량 0 이하, 온도 1,500도 초과(임시 경계)",
             "compared_channels": rules["compared"],
             "restore_difference": {
                 "use": "이상 표시가 있는 칸에서만 쓴다. 허용 폭은 2014년 정상 시각 잔차의 99백분위",

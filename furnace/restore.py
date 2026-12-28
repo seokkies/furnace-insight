@@ -19,6 +19,7 @@ from joblib import Parallel, delayed
 
 from furnace import metrics
 from furnace.data import CHANNELS, OUTPUTS, TOP, WALL, load_process, load_samples
+from furnace.detect import COLD
 from furnace.si_models import RIDGE_PENALTY, fit_models
 
 LENGTHS = (1, 6, 24, 168)
@@ -37,15 +38,15 @@ def normal_rows(process):
 
 
 def abnormal_cells(process):
-    """시각×채널 이상 표. data.process_checks 와 1,500°C 초과에 열풍 온도(Th) 음수를 더한 조건이다.
+    """시각×채널 이상 표. data.process_checks 와 1,500°C 초과에 열풍 온도(Th) 음수, 노정·노벽 온도 하한 미만을 더한 조건이다.
 
-    Th 음수는 process_checks 에 넣지 않는다. 넣으면 Si 모델의 시료 제외 조건까지 바뀐다.
+    뒤의 둘은 process_checks 에 넣지 않는다. 넣으면 Si 모델의 시료 제외 조건까지 바뀐다.
     """
     bad = pd.DataFrame(False, index=process.index, columns=CHANNELS)
     bad["Fb"] = process["Fb"] <= 0
     bad["CO2"], bad["H2"] = process["CO2"] < 0, process["H2"] < 0
     bad["Th"] = process["Th"] < 0
-    bad[TEMPS] = (process[TEMPS] > HOT) | (process[TEMPS] == 3311.2)
+    bad[TEMPS] = (process[TEMPS] > HOT) | (process[TEMPS] == 3311.2) | (process[TEMPS] < COLD)
     return bad
 
 

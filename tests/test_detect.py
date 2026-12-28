@@ -74,11 +74,14 @@ def test_each_reason_is_marked(process, rules):
     p.loc[t[0], "Fb"] = 0
     p.loc[t[0], "CO2"] = -1
     p.loc[t[0], "Tp4"] = 3311.2
+    p.loc[t[0], "Tp9"] = -30.0
+    p.loc[t[0], "Tp10"] = -30.1
     p.loc[t[0] : t[9], "Tp5"] = p.loc[t[0], "Tp5"]
     f = detect.flag_table(p, rules, W)
     assert flags_at(f, t[0], "Tt1") == {"missing"}
     assert "physical" in flags_at(f, t[0], "Fb") and "physical" in flags_at(f, t[0], "CO2")
     assert {"over_1500", "jump", "out_of_range", "local"} <= flags_at(f, t[0], "Tp4")
+    assert "physical" not in flags_at(f, t[0], "Tp9") and "physical" in flags_at(f, t[0], "Tp10")
     h = rules.loc["Tp5", "stuck_hours"]
     assert "stuck" not in flags_at(f, t[h - 2], "Tp5") and "stuck" in flags_at(f, t[h - 1], "Tp5")
 
@@ -194,6 +197,7 @@ def test_fixed_rule_counts(real):
     p, _, f = real
     physical = f[f["flag"] == "physical"].groupby("channel").size()
     assert physical["Fb"] == 280 and physical["CO2"] == 372 and physical["H2"] == 279
+    assert physical.reindex(detect.data.TOP + detect.data.WALL).sum() == 137
     hot = f[(f["flag"] == "over_1500") & (f["time"].dt.year == 2016)].groupby("channel").size()
     assert hot["Tp4"] == 532 and hot["Tp3"] == 29 and hot["Tp5"] == 26
 
