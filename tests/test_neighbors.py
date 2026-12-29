@@ -5,6 +5,7 @@ import pytest
 
 from furnace import data, neighbors as nb
 
+CASE = nb.CASES[0]
 CAPS_OFF = {w: np.inf for w in nb.WINDOWS}
 
 
@@ -76,45 +77,45 @@ def test_no_future_no_overlap(index, queries, window):
 
 def test_future_values_do_not_change_result(index):
     """질의 창 시작 이후의 Si(질의 실측 포함)와 질의 창 뒤의 공정값을 바꿔도 결과가 같다."""
-    before = nb.search(index, nb.CASE, 24)
+    before = nb.search(index, CASE, 24)
     si, z, extreme = index["si"].copy(), index["z"].copy(), index["extreme"].copy()
-    start, end, n = nb.query_window(index, nb.CASE, 24)
+    start, end, n = nb.query_window(index, CASE, 24)
     si[n:], z[end + 1 :], extreme[end + 1 :] = 99.0, 99.0, True
-    after = nb.search(index | {"si": si, "z": z, "extreme": extreme}, nb.CASE, 24)
+    after = nb.search(index | {"si": si, "z": z, "extreme": extreme}, CASE, 24)
     pd.testing.assert_frame_equal(before["cases"], after["cases"])
     assert len(before["cases"]) > 0 and before["excluded"] == after["excluded"]
 
 
 def test_boundary_sample_is_excluded(index):
     """시료 시각이 질의 창 첫 행과 같으면 후보가 아니다."""
-    start, _, n = nb.query_window(index, nb.CASE, 12)
+    start, _, n = nb.query_window(index, CASE, 12)
     times = index["sample_time"].copy()
     times[n - 1] = nb.time_at(index, start)
-    assert nb.query_window(index | {"sample_time": times}, nb.CASE, 12)[2] == n - 1
+    assert nb.query_window(index | {"sample_time": times}, CASE, 12)[2] == n - 1
 
 
 def test_extreme_channel_option(index):
-    on, off = nb.search(index, nb.CASE, 24), nb.search(index, nb.CASE, 24, exclude_extreme=False)
+    on, off = nb.search(index, CASE, 24), nb.search(index, CASE, 24, exclude_extreme=False)
     assert on["excluded"] == ["Tp4"] and off["excluded"] == []
     # 뺀 채널의 값은 거리에 들어가지 않는다
     z = index["z"].copy()
-    start, end, _ = nb.query_window(index, nb.CASE, 24)
+    start, end, _ = nb.query_window(index, CASE, 24)
     z[start : end + 1, list(index["channels"]).index("Tp4")] = -50
-    again = nb.search(index | {"z": z}, nb.CASE, 24)
+    again = nb.search(index | {"z": z}, CASE, 24)
     pd.testing.assert_frame_equal(on["cases"], again["cases"])
 
 
 def test_shortage_is_not_filled(index):
-    tight = nb.search(index | {"caps": {24: 1e-6}}, nb.CASE, 24)
+    tight = nb.search(index | {"caps": {24: 1e-6}}, CASE, 24)
     assert len(tight["cases"]) == 0 and "0건" in tight["note"]
     early = nb.search(index | {"caps": CAPS_OFF}, "2013-01-05 00:00", 24)
     assert 0 < len(early["cases"]) < 5 and early["note"]
-    blocked = nb.search(index | {"extreme": np.ones_like(index["extreme"])}, nb.CASE, 24)
+    blocked = nb.search(index | {"extreme": np.ones_like(index["extreme"])}, CASE, 24)
     assert len(blocked["cases"]) == 0 and "검색하지 않았다" in blocked["note"]
 
 
 def test_query_by_time_equals_query_by_sample(index):
-    a, b = nb.search(index, nb.CASE, 6), nb.search(index, pd.Timestamp("2016-03-01 00:10"), 6)
+    a, b = nb.search(index, CASE, 6), nb.search(index, pd.Timestamp("2016-03-01 00:10"), 6)
     pd.testing.assert_frame_equal(a["cases"], b["cases"])
     assert a["end"] == pd.Timestamp("2016-02-29 23:00")
     with pytest.raises(ValueError):

@@ -31,7 +31,7 @@ MARGIN = 2.0  # 2013년 범위를 이만큼(표준편차) 더 벗어나면 극�
 MIN_CHANNELS = 14  # 27열의 절반을 넘게 남겨야 검색한다
 CAP_QUANTILE, CAP_DRAWS = 0.05, 20
 EVAL_STEP = 4  # 2015~16년 시료를 시각 순으로 놓고 4건마다 1건
-CASE = "S201603010010"
+CASES = ("S201603010010", "S201512301115")  # 4건마다 1건에 들지 않아도 검색해 두는 대표 시료
 
 
 def band(window):
@@ -243,8 +243,7 @@ def main():
     when = pd.DatetimeIndex(index["sample_time"])
     train_median = float(np.median(index["si"][when.year <= 2014]))
     picked = np.flatnonzero(when.year >= 2015)[::EVAL_STEP]
-    case = int(np.flatnonzero(index["sample_id"] == CASE)[0])
-    todo = np.union1d(picked, [case])
+    todo = np.union1d(picked, np.flatnonzero(np.isin(index["sample_id"], CASES)))
 
     done = Parallel(n_jobs=4)(
         delayed(evaluate_one)(index, i, w, x) for i in todo for w in WINDOWS for x in (True, False)
@@ -282,7 +281,7 @@ def main():
         if all(result[str(w)][p]["mae_diff"][k][b]["hi"] < 0
                for p in ("2015-2016", "2015", "2016") for k in ("recent", "median") for b in ("day", "week"))
     ]
-    one = cases[cases["sample_id"] == CASE]
+    records = lambda t, key: json.loads(t[t["sample_id"] == key].to_json(orient="records", date_format="iso", force_ascii=False))
     summary = {
         "method": {
             "distance": "2013 평균·표준편차로 표준화, 채널·시각 제곱평균제곱근",
@@ -301,12 +300,7 @@ def main():
         "result": result,
         "windows_with_advantage": better,
         "use": "비교용 사례로만 쓴다. 추정값이나 확률로 쓰지 않는다",
-        "example": {
-            "sample_id": CASE,
-            "queries": json.loads(queries[queries["sample_id"] == CASE].to_json(
-                orient="records", date_format="iso", force_ascii=False)),
-            "cases": json.loads(one.to_json(orient="records", date_format="iso", force_ascii=False)),
-        },
+        "examples": [{"sample_id": key, "queries": records(queries, key), "cases": records(cases, key)} for key in CASES],
     }
     (data.OUTPUTS / "4_summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), "utf-8")
 
