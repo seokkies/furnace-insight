@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>고로 센서 기록과 용선 Si 추정</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/assets/style.css">
+<script type="module" src="/assets/main.js"></script>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Si는 보통 때 대체로 맞혔고, 높을 때 거의 놓쳤다.</h1>
+    <p class="quiet">공개 고로 기록 · 평가 504일 · 끝난 기록</p>
+  </div>
+  <nav aria-label="장면">
+    <button type="button" data-scene="1">장면 1 · Tp4 이상</button>
+    <button type="button" data-scene="2">장면 2 · 높은 Si</button>
+  </nav>
+</header>
+
+<main>
+  <section id="stage" aria-label="고로">
+    <div id="view"></div>
+    <div id="tags"></div>
+    <button type="button" id="open-list" popovertarget="list">센서 목록</button>
+    <div id="list" popover role="group" aria-label="센서 목록"></div>
+    <div id="under">
+      <p>센서 위치는 임시 배치</p>
+      <ul aria-label="표식 풀이">
+        <li><svg class="mark hot" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8"/><circle class="dot" cx="10" cy="10" r="3.5"/></svg>붉은 실선: 대조 필요·판단 보류</li>
+        <li><svg class="mark caution" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8"/><circle class="dot" cx="10" cy="10" r="3.5"/></svg>옅은 점선: 주의</li>
+        <li>표식 없음: 사용(정상 보증은 아님)</li>
+      </ul>
+    </div>
+  </section>
+  <section id="panel" aria-live="off"><p class="quiet">기록을 불러오는 중</p></section>
+</main>
+
+<footer>
+  <button type="button" id="play" disabled>다시 보기</button>
+  <input type="range" id="time" min="1" max="2" value="1" step="1" aria-label="평가 기간 시각" disabled>
+  <output id="clock" for="time" aria-live="off"></output>
+</footer>
+<p id="say" class="sr" aria-live="polite"></p>
+</body>
+</html>

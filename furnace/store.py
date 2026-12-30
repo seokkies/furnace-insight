@@ -6,6 +6,7 @@ sample      시료 하나의 모델별 추정, 구간, 판정
 comparison  sample 에 모델 간 차이를 더한 것. 실측을 공개하면 오차도 붙는다
 neighbors   시료와 비슷했던 과거 사례
 evidence    시각×채널의 기록, 복원값, 센서 판정
+screen      평가 기간 전체의 센서 판정, 시료별 추정, 전체 성적
 
 실측 Si 는 reveal=True 일 때만 낸다. 숨길 때는 si 와 error 키 자체가 없고 si_revealed 가 False 다.
 값은 반올림하지 않으며 빈 값과 NaN 은 None, 시각은 datetime, 쉼표로 이은 열은 목록으로 돌려준다.
@@ -17,14 +18,17 @@ from datetime import datetime, timedelta
 import duckdb
 import pandas as pd
 
-from furnace import data
+from furnace import data, metrics
 from furnace.events import ANY, group_events
 from furnace.neighbors import WINDOWS
-from furnace.sensor_verdict import FLAGS
+from furnace.sensor_verdict import CAUTION, CHECK, FLAGS, HOLD, USE
+from furnace.si_eval import HIGH_SI
+from furnace.si_verdict import SHOWN, WITHHELD
 
 KINDS = ("단독", "동시")
 MAX_EVENTS = 1000
 MAX_HOURS = 168  # evidence 의 start 와 end 간격 상한. 양 끝을 넣어 169시각, 27채널이면 4,563행이다
+EVAL_START = datetime(2015, 1, 1)
 LISTS = {"channels", "hold_rules", "hold_channels", "review_channels", "flags", "excluded"}
 
 
@@ -229,3 +233,57 @@ def evidence(start, end, channels=None):
         "2_sensor_verdict", start, end, channels, channels,
     )
     return {"start": start, "end": end, "channels": channels, "returned": len(rows), "rows": rows}
+
+
+def screen():
+    """평가 기간(2015~16년) 전체를 한 번에. 시각은 start 부터 센 시간 번호, 채널과 판정은 목록의 번호다.
+
+    cells 는 "사용"이 아닌 칸만, samples 는 부스팅 추정만 담는다. 실측은 scores 의 건수를 세는 데만 쓴다.
+    """
+    verdicts = [CAUTION, CHECK, HOLD]
+    span = _rows("SELECT min(time) AS first, max(time) AS last FROM {t} WHERE time >= ?", "2_sensor_verdict", EVAL_START)[0]
+    if span["first"] is None:
+        raise NotFound("센서 판정표에 평가 기간의 기록이 없다")
+    start = span["first"]
+    marked = _rows(
+        "SELECT time, channel, verdict, contains(reason, '송풍 정지') AS stop FROM {t}"
+        " WHERE time >= ? AND verdict <> ? ORDER BY time, list_position(?, channel)",
+        "2_sensor_verdict", EVAL_START, USE, data.SENSORS,
+    )
+    hour = lambda t: (t - start) // timedelta(hours=1)
+    samples = _rows(
+        "SELECT sample_id AS id, sample_time AS time, estimate, low90, high90, verdict, hold_rules, hold_channels, review_channels"
+        " FROM {t} WHERE model = 'hgb' AND sample_time >= ? ORDER BY sample_time",
+        "3_si_verdict", EVAL_START,
+    )
+    actual = {r["sample_id"]: r for r in _rows("SELECT sample_id, si, median FROM {t}", "0_predictions")}
+    known = [actual.get(s["id"], {}) for s in samples]
+    for s, r in zip(samples, known):
+        if s["estimate"] is None:
+            raise NotFound(f"Si 판정표의 {s['id']} 추정이 비어 있다. si_verdict 단계를 다시 실행해야 한다")
+        if r.get("si") is None or r.get("median") is None:
+            raise NotFound(f"기준 모델 추정표에 {s['id']} 가 없거나 값이 비어 있다. baseline 단계를 다시 실행해야 한다")
+    si = pd.Series([r["si"] for r in known], dtype=float)
+    missed = metrics.is_big_error(si, [s["estimate"] for s in samples])
+    high = (si >= HIGH_SI).to_numpy()
+    held = [s["verdict"] for s in samples]
+    return {
+        "start": start,
+        "hours": hour(span["last"]) + 1,
+        "channels": data.SENSORS,
+        "verdicts": verdicts,
+        "cells": [[hour(m["time"]), data.SENSORS.index(m["channel"]), verdicts.index(m["verdict"])] for m in marked if m["channel"] in data.SENSORS],
+        "stops": sorted({hour(m["time"]) for m in marked if m["stop"]}),
+        "samples": samples,
+        "scores": {
+            "samples": len(samples),
+            "missed": int(missed.sum()),
+            "baseline_missed": int(metrics.is_big_error(si, [r["median"] for r in known]).sum()),
+            "high": int(high.sum()),
+            "high_missed": int(missed[high].sum()),
+            "usual": int((~high).sum()),
+            "usual_missed": int(missed[~high].sum()),
+            "shown": held.count(SHOWN),
+            "held": held.count(WITHHELD),
+        },
+    }

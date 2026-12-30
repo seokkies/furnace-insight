@@ -1,10 +1,11 @@
 import json
+from urllib.parse import quote
 
 import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
-from furnace import data
+from furnace import api, data
 from furnace.api import app
 from test_store import CASE, SI, UNSEARCHED, real, tables  # noqa: F401
 
@@ -38,6 +39,38 @@ def test_actual_is_hidden_until_revealed(tables):
         assert shown["si_revealed"] is True and shown["si"] == SI
 
 
+SAMPLE_KEYS = {"id", "time", "estimate", "low90", "high90", "verdict", "hold_rules", "hold_channels", "review_channels"}
+
+
+def test_screen_never_carries_the_actual(tables):
+    found = get("/screen", reveal="true")
+    assert set(found) == {"start", "hours", "channels", "verdicts", "cells", "stops", "samples", "scores"}
+    assert [set(s) for s in found["samples"]] == [SAMPLE_KEYS]
+    assert str(SI) not in json.dumps(found)
+
+
+def test_screen_files_stay_inside_the_bundle(tmp_path, monkeypatch):
+    monkeypatch.setattr(api, "SCREEN", tmp_path / "dist")
+    assert "npm run build" in get("/", 503)["detail"]
+    get("/assets/app.js", 404)
+    assert client.get("/docs").status_code == 200
+
+    assets = tmp_path / "dist" / "assets"
+    assets.mkdir(parents=True)
+    (tmp_path / "dist" / "index.html").write_text("<p>화면</p>", "utf-8")
+    (assets / "app.js").write_text("1", "utf-8")
+    (assets / "font.woff2").write_bytes(b"1")
+    secret = tmp_path / "secret.txt"
+    secret.write_text("밖", "utf-8")
+    assert client.get("/").text == "<p>화면</p>"
+    script = client.get("/assets/app.js")
+    assert script.text == "1" and script.headers["content-type"].startswith("text/javascript")
+    assert client.get("/assets/font.woff2").headers["content-type"] == "font/woff2"
+    for path in ("%2e%2e/%2e%2e/secret.txt", "..%2f..%2fsecret.txt", "..%5c..%5csecret.txt", quote(str(secret), safe=""),
+                 quote("/" + secret.as_posix(), safe=""), "%2e%2e/index.html", ""):
+        assert client.get(f"/assets/{path}").status_code == 404, path
+
+
 @pytest.mark.parametrize(
     "path, params, status",
     [
@@ -60,7 +93,7 @@ def test_error_codes(tables, path, params, status):
 
 
 def test_only_get_and_missing_table(tables):
-    for path in ("/events", f"/samples/{CASE}", "/comparisons", "/neighbors", "/evidence"):
+    for path in ("/events", f"/samples/{CASE}", "/comparisons", "/neighbors", "/evidence", "/screen"):
         assert client.post(path).status_code == 405
     (tables / "1_events.parquet").unlink()
     assert str(tables) not in json.dumps(get("/events", 503))

@@ -16,7 +16,7 @@ T = pd.Timestamp
 real = pytest.mark.skipif(
     not all(
         (data.OUTPUTS / f"{name}.parquet").exists()
-        for name in ("0_si", "1_events", "1_flags", "2_restored", "2_sensor_verdict", "3_si_verdict", "4_neighbors", "4_neighbors_queries")
+        for name in ("0_si", "0_predictions", "1_events", "1_flags", "2_restored", "2_sensor_verdict", "3_si_verdict", "4_neighbors", "4_neighbors_queries")
     ),
     reason="outputs 의 결과 표가 없다",
 )
@@ -55,6 +55,7 @@ def write_tables(folder):
     tables = {
         "0_si": [{"sample_id": CASE, "sample_time": T("2016-03-01 00:10"), "si": SI},
                  {"sample_id": UNSEARCHED, "sample_time": T("2014-01-01 01:10"), "si": SI}],
+        "0_predictions": [{"sample_id": CASE, "si": SI, "median": 0.6}, {"sample_id": UNSEARCHED, "si": SI, "median": np.nan}],
         "1_events": [
             event("over_1500_0001", "over_1500", "단독", "2016-02-29 10:00", "2016-02-29 23:00", "Tp4"),
             event("out_of_range_0001", "out_of_range", "동시", "2016-02-29 10:00", "2016-03-01 02:00", "Tp4,Tp10"),
@@ -238,3 +239,58 @@ def test_real_tables_keep_their_promises():
     key = ["time", "channel"]
     both = read("2_sensor_verdict").merge(read("2_restored"), on=key, suffixes=("", "_table"))
     assert both["restored"].equals(both["restored_table"].where(both["offered"]))
+
+
+def test_screen_numbers_cells_from_the_start_and_counts_scores(tables):
+    def add(name, rows):
+        path = tables / f"{name}.parquet"
+        pd.concat([pd.read_parquet(path), pd.DataFrame(rows)]).to_parquet(path, index=False)
+
+    cell = {"observed": 0.0, "verdict": "판단 보류", "reason": "송풍 정지로 본 시각이다"}
+    add("2_sensor_verdict", [cell | {"time": T("2016-03-01 01:00"), "channel": c} for c in ("R", "Fb")]
+        + [cell | {"time": T("2014-12-31 23:00"), "channel": "Fb"}])
+    sample = {"model": "hgb", "low90": 0.5, "high90": 1.0, "hold_rules": "", "hold_channels": "", "review_channels": ""}
+    add("3_si_verdict", [sample | {"sample_id": "S201602291010", "sample_time": T("2016-02-29 10:10"), "estimate": 0.5, "verdict": "보류", "hold_channels": "Tp8", "review_channels": "Tp1"},
+                         sample | {"sample_id": "S201602290810", "sample_time": T("2016-02-29 08:10"), "estimate": 0.48, "verdict": "표시"}])
+    add("0_predictions", [{"sample_id": "S201602291010", "si": 0.8, "median": 0.5}, {"sample_id": "S201602290810", "si": 0.68, "median": 0.47}])
+
+    got = store.screen()
+    tp4, fb = got["channels"].index("Tp4"), got["channels"].index("Fb")
+    assert got["start"] == T("2016-02-29 20:00") and got["hours"] == 6 and "R" not in got["channels"]
+    assert got["cells"] == [[0, tp4, 1], [1, tp4, 2], [5, fb, 2]] and got["stops"] == [5]
+    assert [s["id"] for s in got["samples"]] == ["S201602290810", "S201602291010", CASE]
+    assert [(s["hold_channels"], s["review_channels"]) for s in got["samples"][:2]] == [([], []), (["Tp8"], ["Tp1"])]
+    # 0.68 과 0.48 의 차이는 딱 0.20 이라 큰 오류가 아니다
+    assert got["scores"] == {"samples": 3, "missed": 2, "baseline_missed": 2, "high": 1, "high_missed": 1,
+                             "usual": 2, "usual_missed": 1, "shown": 2, "held": 1}
+
+
+@pytest.mark.parametrize("table, spoil, cause", [
+    ("0_predictions", lambda t: t[t["sample_id"] != CASE], "baseline"),
+    ("0_predictions", lambda t: t.assign(median=np.nan), "baseline"),
+    ("3_si_verdict", lambda t: t.assign(estimate=np.nan), "si_verdict"),
+])
+def test_screen_names_the_table_that_lacks_a_sample(tables, table, spoil, cause):
+    path = tables / f"{table}.parquet"
+    spoil(pd.read_parquet(path)).to_parquet(path, index=False)
+    with pytest.raises(store.NotFound, match=f"{CASE}.* {cause} 단계") as caught:
+        store.screen()
+    assert str(SI) not in str(caught.value)
+
+
+@real
+def test_screen_matches_the_tables():
+    got = store.screen()
+    cells = pd.read_parquet(data.OUTPUTS / "2_sensor_verdict.parquet")
+    cells = cells[cells["time"] >= "2015-01-01"]
+    marked = cells[(cells["verdict"] != "사용") & (cells["channel"] != "R")]
+    back = {(got["start"] + pd.Timedelta(hours=h), got["channels"][c], got["verdicts"][v]) for h, c, v in got["cells"]}
+    assert len(got["cells"]) == len(marked)
+    assert back == set(zip(marked["time"], marked["channel"], marked["verdict"]))
+    assert got["hours"] == cells["time"].nunique() and len(got["channels"]) == 26
+    stops = cells.loc[cells["reason"].str.contains("송풍 정지"), "time"].unique()
+    assert [got["start"] + pd.Timedelta(hours=h) for h in got["stops"]] == sorted(stops)
+    times = [s["time"] for s in got["samples"]]
+    assert times == sorted(times)
+    assert got["scores"] == {"samples": 6221, "missed": 325, "baseline_missed": 368, "high": 129, "high_missed": 124,
+                             "usual": 6092, "usual_missed": 201, "shown": 5440, "held": 781}

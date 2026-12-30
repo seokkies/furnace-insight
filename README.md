@@ -95,6 +95,12 @@ export FURNACE_DATA=/path/to/data      # PowerShell: $env:FURNACE_DATA = "D:\dat
 
 `python -m furnace.api`로 켜면 `http://127.0.0.1:8000`에서 읽기 전용으로 응답한다. 인자 설명은 `/docs`에 있다.
 
+같은 주소를 브라우저로 열면 검토 화면이 나온다. 고로 그림에서 센서와 용선 Si를 눌러 그 시각의 기록, 판정, 추정을 본다. 묶어 둔 화면(`screen/dist`)이 저장소에 있으므로 `outputs/`의 결과 표만 있으면 바로 열린다. 화면에서 보이는 것과 다시 묶는 방법은 [screen/README.md](screen/README.md)에 있다.
+
+![검토 화면의 첫 화면](screen/home.png)
+
+그림은 앞에서 예로 든 2016년 3월 1일 00시 10분 시료를 연 첫 화면이다.
+
 | 주소 | 돌려주는 것 |
 |---|---|
 | `GET /events` | 기간·채널·사유별 센서 이상 사건 |
@@ -102,6 +108,7 @@ export FURNACE_DATA=/path/to/data      # PowerShell: $env:FURNACE_DATA = "D:\dat
 | `GET /comparisons?sample_id=` | 위 내용에 두 모델의 차이를 더한 것 |
 | `GET /neighbors?sample_id=` | 앞선 기간의 유사 사례 최대 5건 |
 | `GET /evidence?start=&end=` | 시각×채널의 원본값, 복원값, 판정, 사유(`start`와 `end`의 간격 최대 168시간) |
+| `GET /screen` | 화면이 처음에 읽는 평가 기간 전체의 센서 판정, 부스팅 추정, 놓침 건수 |
 
 시료 키는 `S`에 기록 시각을 붙인 것이다. 실측 Si는 추정을 먼저 보도록 숨겨 두며, 시료를 조회하는 세 주소에 `reveal=true`를 붙이면 나온다.
 
@@ -110,6 +117,7 @@ export FURNACE_DATA=/path/to/data      # PowerShell: $env:FURNACE_DATA = "D:\dat
 ```text
 furnace/    위 표의 모듈과 API. data.py(읽기), metrics.py(오차 지표), si_models.py(모델),
             events.py(사건 묶기), store.py(API와 보고서가 함께 쓰는 조회 함수)
+screen/     검토 화면. src/(코드), test/(테스트), dist/(묶은 결과), README.md(화면 설명)
 tests/      모듈별 테스트
 outputs/    실행 결과(저장소에는 넣지 않음)
 ```
